@@ -224,6 +224,41 @@ main (void)
   le16w (mb + 12, 1);
   CHECK ("SDO info list",
          transact (0, mb) == 1 && mb[8] == 2 && le16r (mb + 12) == 1);
+  uint16_t indices[ECSIM_OD_MAX];
+  size_t index_count = 0;
+  for (size_t i = 0; i < ctx.slaves[0].od_count; ++i)
+    {
+      uint16_t index = ctx.slaves[0].od[i].index;
+      size_t j = 0;
+      while (j < index_count && indices[j] != index)
+        ++j;
+      if (j == index_count)
+        indices[index_count++] = index;
+    }
+  for (size_t i = 0; i < index_count; ++i)
+    for (size_t j = i + 1; j < index_count; ++j)
+      if (indices[j] < indices[i])
+        {
+          uint16_t tmp = indices[i];
+          indices[i] = indices[j];
+          indices[j] = tmp;
+        }
+  CHECK ("SDO info object list count",
+         le16r (mb) == 8 + 2 * index_count);
+  int list_matches = le16r (mb) == 8 + 2 * index_count;
+  for (size_t i = 0; i < index_count && list_matches; ++i)
+    list_matches = le16r (mb + 14 + 2 * i) == indices[i];
+  CHECK ("SDO info object list sorted and unique", list_matches);
+  uint8_t info_request[8] = { 0 }, info_response[128] = { 0 };
+  le16w (info_request, 0x8000);
+  info_request[2] = 1;
+  le16w (info_request + 6, 1);
+  CHECK ("SDO info undersized list abort",
+         ec_coe_request (&ctx.slaves[0], info_request, sizeof (info_request),
+                         info_response, 18)
+                 == 10
+             && info_response[2] == 7
+             && le32r (info_response + 6) == 0x05040005);
   request (mb, 0x40, 0x6060, 0, 0);
   le16w (mb + 6, 0x8000);
   mb[8] = 3;

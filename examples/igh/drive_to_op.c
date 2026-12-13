@@ -122,22 +122,33 @@ main (int argc, char **argv)
   if (!ecrt_domain_data (domain))
     goto done;
   uint64_t deadline = now_ns () + UINT64_C (30000000000);
-  unsigned stable = 0;
+  unsigned stable = 0, longest = 0;
+  ec_domain_state_t ds = { 0 };
+  ec_slave_config_state_t states[ECSIM_MAX_SLAVES] = { 0 };
   while (now_ns () < deadline)
     {
       ecrt_master_receive (master);
       ecrt_domain_process (domain);
-      ec_domain_state_t ds;
-      ecrt_domain_state (domain, &ds);
+      if (ecrt_domain_state (domain, &ds))
+        {
+          fprintf (stderr, "FAIL: could not read domain state\n");
+          goto done;
+        }
       int all_op
           = ds.wc_state == EC_WC_COMPLETE && ds.working_counter == 3 * drives;
       for (unsigned i = 0; i < count; ++i)
         {
-          ec_slave_config_state_t ss;
-          ecrt_slave_config_state (configs[i], &ss);
-          all_op &= ss.online && ss.operational && ss.al_state == 8;
+          ec_slave_config_state_t *ss = &states[i];
+          if (ecrt_slave_config_state (configs[i], ss))
+            {
+              fprintf (stderr, "FAIL: could not read state of S%u\n", i);
+              goto done;
+            }
+          all_op &= ss->online && ss->operational && ss->al_state == 8;
         }
       stable = all_op ? stable + 1 : 0;
+      if (stable > longest)
+        longest = stable;
       if (stable == 100)
         {
           printf ("PASS: %zu slaves OP, WKC %u, DC enabled (100 consecutive "
@@ -155,7 +166,19 @@ main (int argc, char **argv)
       nanosleep (&delay, NULL);
     }
   if (result)
-    fprintf (stderr, "FAIL: OP/complete WKC not reached within 30 seconds\n");
+    {
+      fprintf (stderr,
+               "FAIL: OP/complete WKC not reached within 30 seconds. "
+               "Last WKC %u/%zu (wc_state=%u), longest streak %u/100 cycles\n",
+               ds.working_counter, 3 * drives, (unsigned)ds.wc_state, longest);
+      for (unsigned i = 0; i < count; ++i)
+        {
+          const ec_slave_config_state_t *ss = &states[i];
+          if (!ss->online || !ss->operational || ss->al_state != 8)
+            fprintf (stderr, "  S%u: online=%u operational=%u AL=0x%x\n",
+                     i, ss->online, ss->operational, ss->al_state);
+        }
+    }
 done:
   ecrt_release_master (master);
   return result;

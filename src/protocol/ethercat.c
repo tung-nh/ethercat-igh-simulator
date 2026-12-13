@@ -189,7 +189,11 @@ ec_process_frame (struct ec_sim_context *ctx, uint8_t *frame, size_t frame_len)
                    idx, cmd, adp, ado, dlen, first, accessed, wc);
         }
 
+      if (!(dlen_flags & 0x8000u))
+        break;
       off = wkc + 2;
+      if (off + 12 > end)
+        return -1;
     }
 
   slave_refresh_bus (ctx);

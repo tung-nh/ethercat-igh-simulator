@@ -73,12 +73,52 @@ check (const char *name, int ok)
   printf ("%s %s\n", ok ? "PASS" : "FAIL", name);
 }
 
+static void
+check_datagram_chain (void)
+{
+  reset ();
+  uint8_t frame[44] = { 0 };
+  uint8_t *first = frame + 16, *second = first + 14;
+  frame[12] = 0x88;
+  frame[13] = 0xa4;
+  put16 (frame + 14, 0x1000 | 28);
+  first[0] = EC_CMD_FPRD;
+  put16 (first + 2, 0x1000);
+  put16 (first + 4, ESC_STATION_ADDRESS);
+  put16 (first + 6, 2);
+  second[0] = EC_CMD_FPWR;
+  put16 (second + 2, 0x1000);
+  put16 (second + 4, ESC_STATION_ADDRESS);
+  put16 (second + 6, 2);
+  put16 (second + 10, 0x1234);
+
+  check ("clear more flag terminates the chain before a trailing write",
+         ec_process_frame (&ctx, frame, sizeof (frame)) == 1
+             && get16 (first + 12) == 1 && get16 (second + 12) == 0
+             && ctx.slaves[0].station_address == 0x1000);
+
+  put16 (first + 6, 0x8000 | 2);
+  put16 (first + 12, 0);
+  check ("set more flag processes both datagrams",
+         ec_process_frame (&ctx, frame, sizeof (frame)) == 1
+             && get16 (first + 12) == 1 && get16 (second + 12) == 1
+             && ctx.slaves[0].station_address == 0x1234);
+
+  for (unsigned remaining = 0; remaining < 14; ++remaining)
+    {
+      put16 (frame + 14, 0x1000 | (14 + remaining));
+      check ("promised successor must fit inside the declared payload",
+             ec_process_frame (&ctx, frame, sizeof (frame)) == -1);
+    }
+}
+
 int
 main (void)
 {
   uint8_t d[2];
   unsigned wc;
   uint16_t adp;
+  check_datagram_chain ();
   reset ();
   d[0] = 0;
   d[1] = 0;
